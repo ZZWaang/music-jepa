@@ -120,8 +120,47 @@ Any config value can be overridden with `--set`. For example:
 
 Logs and checkpoints are written to `train.default_root_dir` (under `lit_exp/` by default).
 
+## Transcription: raw audio → MIDI
+
+`scripts/transcribe.py` transcribes a raw piano recording with the
+released bundle (Issue #1). It loads the main Music-JEPA checkpoint plus
+the inverse model, action-latent DAE and action decoder, extracts
+log-mel features, runs the chunked rollout (400-frame windows, 2 s
+stride: inverse → DAE → decoder, `decode_note_matrix` → MIDI), and
+writes the result with `pretty_midi`.
+
+```bash
+# Raw audio (resampled to 16 kHz mono):
+python scripts/transcribe.py --audio clip.wav --ckpt-root checkpoints
+# Or precomputed released features (zero parameter risk — see below):
+python scripts/transcribe.py --features feats.npy --ckpt-root checkpoints
+```
+
+Options: `--out` (default `<input-stem>.mid`), `--fmin` / `--fmax`,
+`--db-ref {max,1.0}`, `--device`, `--no-dae` (ablation/debug only),
+`--save-features` (save the extracted log-mel as `.npy`).
+
+**Log-mel parameters.** Verified from the paper (§3.1) and the dataset
+card: 16 kHz, n_fft 2048, hop 160 (10 ms), 229 mel bins, dB floored at
+−80. Assumed (librosa defaults, stated nowhere — the maintainer still
+has to confirm them): Hann window, center=True, fmin 0.0 Hz,
+fmax 8000.0 Hz, dB reference ref=np.max (per-track max). All assumed
+values are CLI-overridable. `--features` avoids them entirely: it takes
+a (229, T) log-mel array — or (249, T), the released H5 layout, from
+which the first 229 rows (mel only, no MFCCs) are used.
+
+**Rollout notes.** The first 2 s of each window is the previous state
+and the second 2 s is the predicted state; the script prepends 2 s of
+silence so the first real audio is predicted, and the next window's
+previous action is the current window's denoised action. Notes are
+merged across window boundaries when the same-pitch gap is ≤ 1 frame
+(the decoder's own `boundary_frame=200` masking is dormant at T = 200,
+so boundary handling is the script's job). Sustain pedal is written as
+CC64 on 64-crossings only.
+
 ## Notes
 
+- Transcription uses the released bundle only; no retraining is needed.
 - Our original code is released under the [MIT License](LICENSE). Third-party code
   retains its upstream license: `src/jepa/utils/tensors.py` comes from
   [V-JEPA 2](https://github.com/facebookresearch/vjepa2) (MIT);
@@ -130,7 +169,7 @@ Logs and checkpoints are written to `train.default_root_dir` (under `lit_exp/` b
   [MAE](https://github.com/facebookresearch/mae) (CC BY-NC 4.0); and the patch embeddings in
   `src/jepa/layers/patch_embed.py` are adapted from
   [timm](https://github.com/huggingface/pytorch-image-models) (Apache-2.0).
-- Code for downstream experiments will be added in a future update.
+- The transcription entry point is `scripts/transcribe.py` (see above).
 
 ## Citation
 
